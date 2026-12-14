@@ -240,7 +240,8 @@ class AzureKmsDriverTest extends AnyWordSpec with Matchers with ScalaFutures wit
       val request = creations.loneElement
       request.field("kty") shouldBe Some("RSA")
       request.field("key_size") shouldBe Some("2048")
-      request.keyOperations should contain("decrypt")
+      request.keyOperations should contain theSameElementsAs
+        Seq("decrypt", "encrypt", "unwrapKey", "wrapKey")
       request.tags("canton-key-purpose") shouldBe "encryption"
     }
 
@@ -263,7 +264,7 @@ class AzureKmsDriverTest extends AnyWordSpec with Matchers with ScalaFutures wit
       request.field("kty") shouldBe Some("RSA")
       request.field("key_size") shouldBe Some("3072")
       request.keyOperations should contain theSameElementsAs
-        Seq("wrapKey", "unwrapKey", "encrypt", "decrypt")
+        Seq("decrypt", "encrypt", "unwrapKey", "wrapKey")
       request.tags("canton-key-purpose") shouldBe "symmetric"
     }
 

@@ -155,7 +155,7 @@ final class AzureKmsDriver private[adaton] (
       val options = new CreateRsaKeyOptions(newKeyName(PurposeEncryption, keyName))
         .setKeySize(AsymmetricEncryptionRsaKeySize)
         .setHardwareProtected(config.useHsmKeys)
-        .setKeyOperations(KeyOperation.DECRYPT, KeyOperation.ENCRYPT)
+        .setKeyOperations(RsaKeyOperations: _*)
         .setTags(tags(PurposeEncryption, keyName))
       toFuture(connection.keyClient.createRsaKey(options))(traceContext).map(created)
     }
@@ -182,15 +182,7 @@ final class AzureKmsDriver private[adaton] (
             new CreateRsaKeyOptions(name)
               .setKeySize(SymmetricWrappingRsaKeySize)
               .setHardwareProtected(config.useHsmKeys)
-              // The driver only wraps and unwraps with this key. Encrypt and decrypt are the same
-              // RSA operations under another name, and the Lowkey Vault emulator demands them
-              // for wrapping, so permitting them costs nothing and keeps the emulator usable.
-              .setKeyOperations(
-                KeyOperation.WRAP_KEY,
-                KeyOperation.UNWRAP_KEY,
-                KeyOperation.ENCRYPT,
-                KeyOperation.DECRYPT,
-              )
+              .setKeyOperations(RsaKeyOperations: _*)
               .setTags(tags(PurposeSymmetric, keyName))
           )
       toFuture(key)(traceContext).map(created)
@@ -547,6 +539,21 @@ object AzureKmsDriver {
     * long-lived data.
     */
   private val SymmetricWrappingRsaKeySize = 3072
+
+  /** The operations that are permitted on the RSA keys that the driver creates.
+    *
+    * The driver decrypts with encryption keys and wraps and unwraps with the keys that stand in
+    * for symmetric keys. For an RSA key, encrypt and wrap are the same operation under two names,
+    * and so are decrypt and unwrap. All four are permitted because the Lowkey Vault emulator checks
+    * the respective other name (it demands `unwrapKey` to decrypt and `encrypt` to wrap), which
+    * costs nothing in a real vault and keeps the driver usable with the emulator.
+    */
+  private val RsaKeyOperations: Seq[KeyOperation] = Seq(
+    KeyOperation.DECRYPT,
+    KeyOperation.ENCRYPT,
+    KeyOperation.UNWRAP_KEY,
+    KeyOperation.WRAP_KEY,
+  )
 
   private val HealthCheckTimeout = Duration.ofSeconds(15)
 
