@@ -8,43 +8,87 @@
   <packaging>jar</packaging>
 
   <name>AzureKmsDriver</name>
-  <url>http://maven.apache.org</url>
-
-  <repositories>
-    <repository>
-      <id>scala-tools.org</id>
-      <name>Scala-Tools Maven2 Repository</name>
-      <url>http://scala-tools.org/repo-releases</url>
-    </repository>
-  </repositories>
-
-  <pluginRepositories>
-    <pluginRepository>
-      <id>scala-tools.org</id>
-      <name>Scala-Tools Maven2 Repository</name>
-      <url>http://scala-tools.org/repo-releases</url>
-    </pluginRepository>
-  </pluginRepositories>
+  <description>Canton KMS driver for Azure Key Vault and Azure Key Vault Managed HSM</description>
 
   <properties>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    <scala.version>2.13.18</scala.version>
+    <scala.binary.version>2.13</scala.binary.version>
+    <!-- The Canton release the driver is built and tested against. -->
+    <canton.version>3.7.7</canton.version>
+    <azure.sdk.bom.version>1.3.10</azure.sdk.bom.version>
+    <scalatest.version>3.2.19</scalatest.version>
+    <!-- Lowest Java release the driver's bytecode and API usage is restricted to. -->
+    <jvm.release>17</jvm.release>
+    <!-- Third-party libraries bundled in the driver jar are moved below this package. -->
+    <shade.prefix>com.adaton.shaded</shade.prefix>
   </properties>
 
+  <dependencyManagement>
+    <dependencies>
+      <dependency>
+        <groupId>com.azure</groupId>
+        <artifactId>azure-sdk-bom</artifactId>
+        <version>${azure.sdk.bom.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
+
   <dependencies>
+    <!--
+      Provided by Canton at runtime. These (and their transitive dependencies: pureconfig, slf4j,
+      opentelemetry-api) must NOT be bundled into the driver jar.
+    -->
     <dependency>
       <groupId>org.scala-lang</groupId>
       <artifactId>scala-library</artifactId>
-      <version>2.13.18</version>
+      <version>${scala.version}</version>
+      <scope>provided</scope>
     </dependency>
     <dependency>
       <groupId>com.daml</groupId>
-      <artifactId>kms-driver-api_2.13</artifactId>
-      <version>3.7.7</version>
+      <artifactId>kms-driver-api_${scala.binary.version}</artifactId>
+      <version>${canton.version}</version>
+      <scope>provided</scope>
+    </dependency>
+
+    <!-- Azure SDK. Bundled (and relocated) into the driver jar. -->
+    <dependency>
+      <groupId>com.azure</groupId>
+      <artifactId>azure-security-keyvault-keys</artifactId>
+      <exclusions>
+        <!-- The JDK HTTP client is used instead of Netty to avoid clashing with Canton's Netty. -->
+        <exclusion>
+          <groupId>com.azure</groupId>
+          <artifactId>azure-core-http-netty</artifactId>
+        </exclusion>
+      </exclusions>
     </dependency>
     <dependency>
-      <groupId>org.junit.jupiter</groupId>
-      <artifactId>junit-jupiter-api</artifactId>
-      <version>5.14.5</version>
+      <groupId>com.azure</groupId>
+      <artifactId>azure-identity</artifactId>
+      <exclusions>
+        <exclusion>
+          <groupId>com.azure</groupId>
+          <artifactId>azure-core-http-netty</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
+
+    <!-- Test -->
+    <dependency>
+      <groupId>org.scalatest</groupId>
+      <artifactId>scalatest_${scala.binary.version}</artifactId>
+      <version>${scalatest.version}</version>
+      <scope>test</scope>
+    </dependency>
+    <!-- Canton's reusable conformance test suite for KMS drivers. -->
+    <dependency>
+      <groupId>com.daml</groupId>
+      <artifactId>kms-driver-testing_${scala.binary.version}</artifactId>
+      <version>${canton.version}</version>
       <scope>test</scope>
     </dependency>
   </dependencies>
@@ -53,46 +97,6 @@
     <sourceDirectory>src/main/scala</sourceDirectory>
     <testSourceDirectory>src/test/scala</testSourceDirectory>
     <plugins>
-      <plugin>
-        <groupId>org.apache.maven.plugins</groupId>
-        <artifactId>maven-compiler-plugin</artifactId>
-        <version>3.16.0</version>
-        <configuration>
-          <source>25</source>
-          <target>25</target>
-        </configuration>
-      </plugin>
-      <plugin>
-        <groupId>org.codehaus.mojo</groupId>
-        <artifactId>build-helper-maven-plugin</artifactId>
-        <version>3.9.0</version>
-        <executions>
-          <execution>
-            <id>add-source</id>
-            <phase>generate-sources</phase>
-            <goals>
-              <goal>add-source</goal>
-            </goals>
-            <configuration>
-              <sources>
-                <source>src/main/java</source>
-              </sources>
-            </configuration>
-          </execution>
-          <execution>
-            <id>add-test-source</id>
-            <phase>generate-sources</phase>
-            <goals>
-              <goal>add-test-source</goal>
-            </goals>
-            <configuration>
-              <sources>
-                <source>src/test/java</source>
-              </sources>
-            </configuration>
-          </execution>
-        </executions>
-      </plugin>
       <plugin>
         <groupId>net.alchim31.maven</groupId>
         <artifactId>scala-maven-plugin</artifactId>
@@ -115,9 +119,47 @@
           </execution>
         </executions>
         <configuration>
-          <scalaVersion>2.13.18</scalaVersion>
+          <scalaVersion>${scala.version}</scalaVersion>
+          <args>
+            <arg>-release:${jvm.release}</arg>
+            <arg>-deprecation</arg>
+            <arg>-feature</arg>
+            <arg>-unchecked</arg>
+            <arg>-Xlint:unused</arg>
+            <arg>-Xsource:3</arg>
+          </args>
         </configuration>
       </plugin>
+
+      <!-- Tests are ScalaTest suites: run them with the ScalaTest plugin instead of Surefire. -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-surefire-plugin</artifactId>
+        <version>3.5.4</version>
+        <configuration>
+          <skipTests>true</skipTests>
+        </configuration>
+      </plugin>
+      <plugin>
+        <groupId>org.scalatest</groupId>
+        <artifactId>scalatest-maven-plugin</artifactId>
+        <version>2.2.0</version>
+        <configuration>
+          <reportsDirectory>${project.build.directory}/surefire-reports</reportsDirectory>
+          <junitxml>.</junitxml>
+          <filereports>WDF TestSuite.txt</filereports>
+          <stdout>W</stdout>
+        </configuration>
+        <executions>
+          <execution>
+            <id>test</id>
+            <goals>
+              <goal>test</goal>
+            </goals>
+          </execution>
+        </executions>
+      </plugin>
+
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-source-plugin</artifactId>
@@ -131,18 +173,80 @@
           </execution>
         </executions>
       </plugin>
+
+      <!--
+        Builds the self-contained driver jar (target/AzureKmsDriver-<version>.jar) that is put on
+        Canton's class path. The Azure SDK and all of its dependencies are bundled. Libraries that
+        Canton also ships (Jackson, ...) are relocated so that the driver can never clash with, or
+        change, the versions Canton itself runs with.
+      -->
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
-        <artifactId>maven-dependency-plugin</artifactId>
-        <version>3.11.0</version>
+        <artifactId>maven-shade-plugin</artifactId>
+        <version>3.6.2</version>
         <executions>
           <execution>
-            <phase>prepare-package</phase>
+            <phase>package</phase>
             <goals>
-              <goal>copy-dependencies</goal>
+              <goal>shade</goal>
             </goals>
             <configuration>
-              <outputDirectory>${project.build.directory}/lib</outputDirectory>
+              <createDependencyReducedPom>false</createDependencyReducedPom>
+              <artifactSet>
+                <excludes>
+                  <!-- Provided by Canton. -->
+                  <exclude>org.slf4j:*</exclude>
+                  <exclude>org.scala-lang:*</exclude>
+                  <!--
+                    Canton ships the JNA core library, which cannot be relocated as it binds to
+                    native code. The Azure SDK works with Canton's (newer) version of it.
+                  -->
+                  <exclude>net.java.dev.jna:jna</exclude>
+                  <!-- Annotations only, not needed at runtime. -->
+                  <exclude>org.jspecify:*</exclude>
+                </excludes>
+              </artifactSet>
+              <relocations>
+                <relocation>
+                  <pattern>com.fasterxml</pattern>
+                  <shadedPattern>${shade.prefix}.com.fasterxml</shadedPattern>
+                </relocation>
+                <relocation>
+                  <pattern>reactor</pattern>
+                  <shadedPattern>${shade.prefix}.reactor</shadedPattern>
+                </relocation>
+                <relocation>
+                  <pattern>org.reactivestreams</pattern>
+                  <shadedPattern>${shade.prefix}.org.reactivestreams</shadedPattern>
+                </relocation>
+                <relocation>
+                  <pattern>com.microsoft.aad</pattern>
+                  <shadedPattern>${shade.prefix}.com.microsoft.aad</shadedPattern>
+                </relocation>
+              </relocations>
+              <transformers>
+                <transformer implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
+                <transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
+                  <manifestEntries>
+                    <Implementation-Title>${project.name}</Implementation-Title>
+                    <Implementation-Version>${project.version}</Implementation-Version>
+                  </manifestEntries>
+                </transformer>
+              </transformers>
+              <filters>
+                <filter>
+                  <artifact>*:*</artifact>
+                  <excludes>
+                    <exclude>module-info.class</exclude>
+                    <!-- Variants of classes for newer Java versions are not relocated, drop them. -->
+                    <exclude>META-INF/versions/**</exclude>
+                    <exclude>META-INF/MANIFEST.MF</exclude>
+                    <exclude>META-INF/*.SF</exclude>
+                    <exclude>META-INF/*.DSA</exclude>
+                    <exclude>META-INF/*.RSA</exclude>
+                  </excludes>
+                </filter>
+              </filters>
             </configuration>
           </execution>
         </executions>
